@@ -73,6 +73,9 @@
   @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(193,39,44,.55); } 100% { box-shadow: 0 0 0 12px rgba(193,39,44,0); } }
   .bar .shift { font-size: 13px; padding: 5px 9px; }
   .bar .reset { color: var(--muted); }
+  .bar .toggle { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border: 1px solid #C99A1E; border-radius: 999px; background: #FBF3DC; color: #6B4E00; font-size: 14px; cursor: pointer; user-select: none; }
+  .bar .toggle input { width: 17px; height: 17px; margin: 0; padding: 0; accent-color: #C99A1E; cursor: pointer; }
+  .bar .toggle.on { background: #F2D58A; font-weight: 600; }
   /* key dates */
   .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 10px; }
   .chip {
@@ -133,6 +136,7 @@
   <button class="shift" id="wk-minus"></button>
   <button class="shift" id="wk-plus"></button>
   <button class="shift reset" id="reset"></button>
+  <label class="toggle" id="prep-wrap"><input type="checkbox" id="prep-on"> <span id="t-prep-on"></span></label>
 </div>
 <div class="chips" id="chips"></div>
 <div class="wrap"><canvas id="cv"></canvas></div>
@@ -143,43 +147,47 @@
 
 <script>
 const C = { teal:'#008673', slate:'#404E5E', charcoal:'#21232A', red:'#C1272C', grey:'#CFD2D6',
-            tealT:'#D9EDEA', slateT:'#BCC1C7', greyT:'#F0F1F3', muted:'#5d6673', white:'#ffffff', wkd:'#FBEAEA', hol:'#F5D3D4', prep:'#F2D58A', prepInk:'#6B4E00' };
+            tealT:'#D9EDEA', slateT:'#BCC1C7', greyT:'#F0F1F3', muted:'#5d6673', white:'#ffffff', wkd:'#FBEAEA', hol:'#F5D3D4', nt:'#E6E8EC', prep:'#F2D58A', prepInk:'#6B4E00' };
 
 const T = {
   en: {
     dir:'ltr', other:'العربية',
     title:'GIS, Mapping and Drone Training – Tracks and Schedule',
-    sub:'Damage Assessment and Recovery Department · 10 GIS trainees and up to 5 drone trainees · 10.5 training days + 1 transition day · Al-Awad & Nabo Trading and Contracting Company',
+    sub:'Damage Assessment and Recovery Department · 10 GIS trainees and up to 5 drone trainees · 10.5 training days + optional transition day · Al-Awad & Nabo Trading and Contracting Company',
     aboutH:'About the training programme',
-    about:'The training builds the core skills of the Ministry of Emergency and Disaster Management’s Damage Assessment and Recovery Department to map and assess damage after disasters. <b>Ten trainees</b>, selected from 15–20 candidates by a selection test, follow the <b>GIS and mapping</b> track (Basic 1 day, Beginner 1 day, Intermediate 3 days) in the training venue, with QGIS hands-on and ArcGIS for familiarisation. A <b>transition day</b> without training follows the GIS track: the trainers finalise the GIS results and the drone list and prepare the drone track. Up to <b>five</b> of those who pass then follow the <b>drone</b> track (Basic 1 day, Beginner 2 days, Intermediate 2 days) in the training venue and the field; coordination is under way with the Douma City Council to identify the field work area in Douma. Each level ends with a gate test, with a second chance if the trainers and the training supervisor approve. Acceptance takes place during drone Intermediate (field mission on Day 9, software demonstration on Day 10), followed by the final report and two months of remote technical support.',
+    about:'The training builds the core skills of the Ministry of Emergency and Disaster Management’s Damage Assessment and Recovery Department to map and assess damage after disasters. <b>Ten trainees</b>, selected from 15–20 candidates by a selection test, follow the <b>GIS and mapping</b> track (Basic 1 day, Beginner 1 day, Intermediate 3 days) in the training venue, with QGIS hands-on and ArcGIS for familiarisation. An <b>optional transition day</b> without training can follow the GIS track, for the trainers to finalise the GIS results and the drone list and prepare the drone track. Up to <b>five</b> of those who pass then follow the <b>drone</b> track (Basic 1 day, Beginner 2 days, Intermediate 2 days): Day 6 theory in the training venue, Day 7 free flight in the field in <b>Adra Industrial City</b>, Day 8 DroneTM flight plans in the training venue, Day 9 flight plans flown in the field in Adra Industrial City, and Day 10 image processing in the training venue. Each level ends with a gate test, with a second chance if the trainers and the training supervisor approve. Acceptance takes place during drone Intermediate (field mission on Day 9, software demonstration on Day 10), followed by the final report and two months of remote technical support.',
     start:'Day 1 date:',
-    hint:'<span class="tag">TRY IT</span><strong>Change the Day 1 date</strong> with the date picker, or use <strong>−1 week / +1 week</strong>. The whole training schedule moves on the calendar: training days, the transition day, progress reports, acceptance and the final report. Weekends (Friday and Saturday) and the public holidays on 8 and 25 December 2026 are skipped automatically, and the new dates flash below.',
+    hint:'<span class="tag">TRY IT</span><strong>Change the Day 1 date</strong> with the date picker, or use <strong>−1 week / +1 week</strong>. The whole training schedule moves on the calendar: training days, the transition day, progress reports, acceptance and the final report. Weekends (Friday and Saturday), the public holidays on 8 and 25 December 2026 and the days without training (Thursday 10 and Sunday 13 December) are skipped automatically, and the new dates flash below. Tick <strong>Transition day</strong> to add the day between the two tracks.',
     wkMinus:'−1 week', wkPlus:'+1 week', reset:'Reset (7 Dec)',
     chips:[['k-gis','GIS starts',1],['k-gis','GIS ends',5],['k-prep','Transition day','prep'],['','Drones start',6],['k-acc','Acceptance mission',9],['','Drones end',10],['k-acc','Final report by',15]],
     toast:(d1,dEnd)=>`📅 Calendar updated · Day 1: ${d1} · Final report by ${dEnd}`,
+    prepOn:'Transition day',
+    toastPrep:(on,d6)=>on ? `★ Transition day added · Drones start ${d6}` : `Transition day removed · Drones start ${d6}`,
     snapped:' (moved to the next working day)',
-    note:'Working week: 5 days, weekend: 2 days. 8 and 25 December 2026 are public holidays with no training. Day 1 is assumed on Monday 7 December 2026; the start date is agreed with the training supervisor after contracting. The selection test is held before Day 1, after the work plan is approved. The transition day between the two tracks is a working day without training, so the drone track keeps Days 6–10. Hatched blocks are field days. ◆ marks a level gate (exit test). Hover over a block for details. To share this page in Arabic, add <code dir="ltr">?lang=ar</code> to the link (<code dir="ltr">?lang=en</code> for English); the chosen start date is kept in the link as well.',
+    note:'Working week: 5 days, weekend: 2 days. 8 and 25 December 2026 are public holidays, and Thursday 10 and Sunday 13 December 2026 are days without training. Day 1 is assumed on Monday 7 December 2026; the start date is agreed with the training supervisor after contracting. The selection test is held before Day 1, after the work plan is approved. The transition day between the two tracks is optional: when it is ticked, it is a working day without training and the drone track (still Days 6–10) moves one day later. The drone field days (7 and 9) are in Adra Industrial City. Hatched blocks are field days. ◆ marks a level gate (exit test). Hover over a block for details. To share this page in Arabic, add <code dir="ltr">?lang=ar</code> to the link (<code dir="ltr">?lang=en</code> for English); the chosen start date and the transition day are kept in the link as well.',
     pathway:'Training pathway', timeline:'Timeline by training day',
     sel:'Selection test', selSub:'15–20 candidates → 10', selWhen:'after work plan approval, before Day 1',
     gis:'GIS and mapping', dr:'Drones',
     lanes:['GIS and mapping · 10 trainees','Drones · up to 5 trainees','Acceptance','Reports'],
     basic:'Basic', beginner:'Beginner', inter:'Intermediate',
-    venue:'Training venue', field:'Field', venueField:'Venue + short nearby field visit (last day)', fieldVenue:'1 field + 1 venue',
+    venue:'Training venue', field:'Field – Adra Industrial City', venueField:'Venue + short nearby field visit (last day)', fieldVenue:'1 field (Adra) + 1 venue',
     days:n=>n+(n===1?' day':' days'),
     accept:'Acceptance', gisRep:'GIS progress report', drRep:'Drone progress report', report:'Final report',
     week:'Week', day:'Day', all:'All 10 trainees', dr5:'Up to 5 trainees',
     gates:{gb:'Test ≥ 70%', gbe:'Practical ≥ 70% + group project', gi:'Practical ≥ 80% + A3 map',
            db:'Theory ≥ 70%', dbe:'Flight skills test', di:'Complete mission meeting quality standards'},
     acceptTip:'Acceptance with the committee: final field mission (Day 9) and software demonstration (Day 10)',
-    gisRepTip:'GIS track progress report and recommended list for the drone track (on the transition day, within 1 working day of Day 5)',
+    gisRepTip:'GIS track progress report and recommended list for the drone track (within 1 working day of Day 5; on the transition day when there is one)',
     prep:'Transition day', prepShort:'Transition', prepPath:'+1 day: finalise GIS · prepare drones',
-    prepTip:'Working day without training, between the two tracks.<br><b>Finalise GIS:</b> mark the Intermediate gate (practical and A3 maps), second chances if approved, GIS progress report and recommended list for the drone track (up to 5).<br><b>Prepare drones:</b> inform the selected trainees, check drones, batteries, controllers and flight plans, confirm the field site in Douma and the approvals, install and test the drone software.',
+    prepTip:'Working day without training, between the two tracks.<br><b>Finalise GIS:</b> mark the Intermediate gate (practical and A3 maps), second chances if approved, GIS progress report and recommended list for the drone track (up to 5).<br><b>Prepare drones:</b> inform the selected trainees, check drones, batteries, controllers and flight plans, confirm the field site in Adra Industrial City and the approvals, install and test the drone software.',
     drRepTip:'Drone track progress report (within 1 working day of Day 10)',
     reportTip:'Final report to the training supervisor (within 5 working days of Day 10), followed by 2 months of remote technical support',
     selTip:'Selection test (also the pre-test): 15–20 candidates; the Department approves 10 trainees',
-    legend:[['teal','GIS – training venue'],['slateT','Drones – training venue'],['slate','Drones – field'],['red','Selection and acceptance'],['prep','Transition day – finalise GIS, prepare drones'],['wkd','Weekend (Friday–Saturday) – holiday'],['hol','Public holidays – 8 and 25 Dec 2026']],
+    legend:[['teal','GIS – training venue'],['slateT','Drones – training venue'],['slate','Drones – field (Adra Industrial City)'],['red','Selection and acceptance'],['prep','Transition day (optional) – finalise GIS, prepare drones'],['wkd','Weekend (Friday–Saturday) – holiday'],['hol','Public holidays – 8 and 25 Dec 2026'],['nt','No training – Thu 10 and Sun 13 Dec 2026']],
     weekend:'Weekend · holiday', weekendTip:'Weekend holiday – no training', beforeTip:'Before Day 1 – no training',
     holiday:'Holiday', holidayTip:'Public holiday – no training', weekendHolTip:'Public holiday (on the weekend) – no training',
+    noTrain:'No training', noTrainTip:'Day without training',
+    focus:'Focus', foc:{d6:'Theory: flight, regulations, safety, photogrammetry',d7:'Pre-flight checks and manual free flight',d8:'Flight plans in DroneTM, drones and batteries ready',d9:'DroneTM flight plans flown (grid survey mission)',d10:'Image processing (OpenDroneMap), quality control, QGIS'},
     wd:d=>d.toLocaleDateString('en-GB',{weekday:'short'}),
     fmt:d=>d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),
     fmtS:d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
@@ -189,37 +197,41 @@ const T = {
   ar: {
     dir:'rtl', other:'English',
     title:'التدريب على نظم المعلومات الجغرافية ورسم الخرائط والطائرات المسيّرة: المسارات والجدول الزمني',
-    sub:'إدارة تقييم الأضرار والتعافي · 10 متدربين في نظم المعلومات الجغرافية وحتى 5 في الطائرات المسيّرة · 10.5 أيام تدريب + يوم انتقالي · شركة العوض ونابو للتجارة والمقاولات',
+    sub:'إدارة تقييم الأضرار والتعافي · 10 متدربين في نظم المعلومات الجغرافية وحتى 5 في الطائرات المسيّرة · 10.5 أيام تدريب + يوم انتقالي اختياري · شركة العوض ونابو للتجارة والمقاولات',
     aboutH:'عن البرنامج التدريبي',
-    about:'يبني هذا التدريب المهارات الأساسية لدى إدارة تقييم الأضرار والتعافي في وزارة الطوارئ وإدارة الكوارث لرسم خرائط الأضرار وتقييمها بعد الكوارث. يتابع <b>عشرة متدربين</b>، يُنتقون من 15–20 مرشحاً عبر اختبار الانتقاء، مسار <b>نظم المعلومات الجغرافية ورسم الخرائط</b> (أساسي يوم واحد، ومبتدئ يوم واحد، ومتوسط 3 أيام) في القاعة التدريبية، مع تطبيق عملي على QGIS وتعريف بـ ArcGIS. ويلي مسار نظم المعلومات الجغرافية <b>يوم انتقالي</b> دون تدريب، ينهي فيه المدربون نتائج المسار وقائمة متدربي الطائرات المسيّرة ويحضّرون لمسار الطائرات المسيّرة. ثم يتابع <b>خمسة</b> على الأكثر ممن اجتازوه مسار <b>الطائرات المسيّرة</b> (أساسي يوم واحد، ومبتدئ يومان، ومتوسط يومان) في القاعة التدريبية والميدان، ويجري التنسيق مع مجلس مدينة دوما لتحديد منطقة العمل الميداني في دوما. ينتهي كل مستوى باختبار عبور، مع فرصة ثانية بموافقة المدربين ومشرف التدريب. ويجري الاستلام خلال المستوى المتوسط للطائرات المسيّرة (مهمة ميدانية في اليوم 9، وعرض على البرمجيات في اليوم 10)، يليه التقرير الختامي ودعم فني عن بعد لمدة شهرين.',
+    about:'يبني هذا التدريب المهارات الأساسية لدى إدارة تقييم الأضرار والتعافي في وزارة الطوارئ وإدارة الكوارث لرسم خرائط الأضرار وتقييمها بعد الكوارث. يتابع <b>عشرة متدربين</b>، يُنتقون من 15–20 مرشحاً عبر اختبار الانتقاء، مسار <b>نظم المعلومات الجغرافية ورسم الخرائط</b> (أساسي يوم واحد، ومبتدئ يوم واحد، ومتوسط 3 أيام) في القاعة التدريبية، مع تطبيق عملي على QGIS وتعريف بـ ArcGIS. ويمكن أن يلي مسار نظم المعلومات الجغرافية <b>يوم انتقالي اختياري</b> دون تدريب، ينهي فيه المدربون نتائج المسار وقائمة متدربي الطائرات المسيّرة ويحضّرون لمسار الطائرات المسيّرة. ثم يتابع <b>خمسة</b> على الأكثر ممن اجتازوه مسار <b>الطائرات المسيّرة</b> (أساسي يوم واحد، ومبتدئ يومان، ومتوسط يومان): اليوم 6 نظري في القاعة التدريبية، واليوم 7 طيران حر في الميدان في <b>مدينة عدرا الصناعية</b>، واليوم 8 إعداد خطط الطيران على DroneTM في القاعة التدريبية، واليوم 9 تنفيذ خطط الطيران في الميدان في مدينة عدرا الصناعية، واليوم 10 معالجة الصور في القاعة التدريبية. ينتهي كل مستوى باختبار عبور، مع فرصة ثانية بموافقة المدربين ومشرف التدريب. ويجري الاستلام خلال المستوى المتوسط للطائرات المسيّرة (مهمة ميدانية في اليوم 9، وعرض على البرمجيات في اليوم 10)، يليه التقرير الختامي ودعم فني عن بعد لمدة شهرين.',
     start:'تاريخ اليوم الأول:',
-    hint:'<span class="tag">جرّبها</span><strong>غيّر تاريخ اليوم الأول</strong> من منتقي التاريخ، أو استخدم <strong>−أسبوع / +أسبوع</strong>. سيتحرك جدول التدريب كله على التقويم: أيام التدريب واليوم الانتقالي والتقارير المرحلية والاستلام والتقرير الختامي. تُتخطى عطلة نهاية الأسبوع (الجمعة والسبت) والعطلتين الرسميتين في 8 و25 كانون الأول 2026 تلقائياً، وتومض التواريخ الجديدة أدناه.',
+    hint:'<span class="tag">جرّبها</span><strong>غيّر تاريخ اليوم الأول</strong> من منتقي التاريخ، أو استخدم <strong>−أسبوع / +أسبوع</strong>. سيتحرك جدول التدريب كله على التقويم: أيام التدريب واليوم الانتقالي والتقارير المرحلية والاستلام والتقرير الختامي. تُتخطى تلقائياً عطلة نهاية الأسبوع (الجمعة والسبت)، والعطلتان الرسميتان في 8 و25 كانون الأول 2026، ويوما الخميس 10 والأحد 13 كانون الأول اللذان لا تدريب فيهما، وتومض التواريخ الجديدة أدناه. وفعّل خانة <strong>اليوم الانتقالي</strong> لإضافة اليوم الفاصل بين المسارين.',
     wkMinus:'−أسبوع', wkPlus:'+أسبوع', reset:'إعادة (7 كانون الأول)',
     chips:[['k-gis','بداية نظم المعلومات الجغرافية',1],['k-gis','نهاية نظم المعلومات الجغرافية',5],['k-prep','اليوم الانتقالي','prep'],['','بداية الطائرات المسيّرة',6],['k-acc','مهمة الاستلام الميدانية',9],['','نهاية الطائرات المسيّرة',10],['k-acc','التقرير الختامي بحلول',15]],
     toast:(d1,dEnd)=>`📅 تم تحديث التقويم · اليوم الأول: ${d1} · التقرير الختامي بحلول ${dEnd}`,
+    prepOn:'اليوم الانتقالي',
+    toastPrep:(on,d6)=>on ? `★ أُضيف اليوم الانتقالي · بداية الطائرات المسيّرة ${d6}` : `أُزيل اليوم الانتقالي · بداية الطائرات المسيّرة ${d6}`,
     snapped:' (نُقل إلى يوم العمل التالي)',
-    note:'أسبوع العمل: 5 أيام، والعطلة: يومان. ويوما 8 و25 كانون الأول 2026 عطلتان رسميتان لا تدريب فيهما. يُفترض أن يبدأ اليوم الأول يوم الإثنين 7 كانون الأول 2026، ويُتفق على تاريخ البدء مع مشرف التدريب بعد التعاقد. يُعقد اختبار الانتقاء قبل اليوم الأول بعد اعتماد خطة العمل. واليوم الانتقالي بين المسارين يوم عمل دون تدريب، لذلك يبقى مسار الطائرات المسيّرة في الأيام 6–10. الكتل المخططة أيام ميدانية. ◆ تشير إلى بوابة المستوى (اختبار الخروج). مرّر المؤشر فوق أي كتلة لعرض التفاصيل. لمشاركة الصفحة بالعربية أضف <code dir="ltr">?lang=ar</code> إلى الرابط (<code dir="ltr">?lang=en</code> للإنكليزية)، ويُحفظ تاريخ البدء المختار في الرابط أيضاً.',
+    note:'أسبوع العمل: 5 أيام، والعطلة: يومان. ويوما 8 و25 كانون الأول 2026 عطلتان رسميتان، ويوما الخميس 10 والأحد 13 كانون الأول 2026 لا تدريب فيهما. يُفترض أن يبدأ اليوم الأول يوم الإثنين 7 كانون الأول 2026، ويُتفق على تاريخ البدء مع مشرف التدريب بعد التعاقد. يُعقد اختبار الانتقاء قبل اليوم الأول بعد اعتماد خطة العمل. واليوم الانتقالي بين المسارين اختياري: عند تفعيله يكون يوم عمل دون تدريب، ويتأخر مسار الطائرات المسيّرة (الأيام 6–10) يوماً واحداً. وتُقام الأيام الميدانية للطائرات المسيّرة (7 و9) في مدينة عدرا الصناعية. الكتل المخططة أيام ميدانية. ◆ تشير إلى بوابة المستوى (اختبار الخروج). مرّر المؤشر فوق أي كتلة لعرض التفاصيل. لمشاركة الصفحة بالعربية أضف <code dir="ltr">?lang=ar</code> إلى الرابط (<code dir="ltr">?lang=en</code> للإنكليزية)، ويُحفظ تاريخ البدء المختار واليوم الانتقالي في الرابط أيضاً.',
     pathway:'مسار التدريب', timeline:'الجدول الزمني حسب اليوم التدريبي',
     sel:'اختبار الانتقاء', selSub:'15–20 مرشحاً ← 10', selWhen:'بعد اعتماد خطة العمل، قبل اليوم الأول',
     gis:'نظم المعلومات الجغرافية ورسم الخرائط', dr:'الطائرات المسيّرة',
     lanes:['نظم المعلومات الجغرافية · 10 متدربين','الطائرات المسيّرة · حتى 5 متدربين','الاستلام','التقارير'],
     basic:'أساسي', beginner:'مبتدئ', inter:'متوسط',
-    venue:'القاعة التدريبية', field:'الميدان', venueField:'القاعة + زيارة ميدانية قصيرة قريبة (اليوم الأخير)', fieldVenue:'يوم ميدان + يوم قاعة',
+    venue:'القاعة التدريبية', field:'الميدان – مدينة عدرا الصناعية', venueField:'القاعة + زيارة ميدانية قصيرة قريبة (اليوم الأخير)', fieldVenue:'يوم ميدان (عدرا) + يوم قاعة',
     days:n=>n===1?'يوم واحد':n===2?'يومان':n+' أيام',
     accept:'الاستلام', gisRep:'التقرير المرحلي لنظم المعلومات', drRep:'التقرير المرحلي للطائرات', report:'التقرير الختامي',
     week:'الأسبوع', day:'اليوم', all:'جميع المتدربين العشرة', dr5:'حتى 5 متدربين',
     gates:{gb:'اختبار ≥ 70%', gbe:'عملي ≥ 70% + مشروع جماعي', gi:'عملي ≥ 80% + خريطة A3',
            db:'نظري ≥ 70%', dbe:'اختبار مهارات الطيران', di:'مهمة كاملة وفق معايير الجودة'},
     acceptTip:'الاستلام بحضور اللجنة: مهمة ميدانية نهائية (اليوم 9) وعرض على البرمجيات (اليوم 10)',
-    gisRepTip:'التقرير المرحلي لمسار نظم المعلومات الجغرافية وقائمة المتدربين الموصى بهم لمسار الطائرات المسيّرة (في اليوم الانتقالي، خلال يوم عمل واحد من اليوم 5)',
+    gisRepTip:'التقرير المرحلي لمسار نظم المعلومات الجغرافية وقائمة المتدربين الموصى بهم لمسار الطائرات المسيّرة (خلال يوم عمل واحد من اليوم 5؛ وفي اليوم الانتقالي إن وُجد)',
     prep:'اليوم الانتقالي', prepShort:'انتقالي', prepPath:'+يوم: إنهاء نظم المعلومات · التحضير للطائرات',
-    prepTip:'يوم عمل دون تدريب بين المسارين.<br><b>إنهاء نظم المعلومات الجغرافية:</b> تصحيح اختبار عبور المستوى المتوسط (العملي وخرائط A3)، والفرص الثانية إن اعتُمدت، والتقرير المرحلي وقائمة المتدربين الموصى بهم لمسار الطائرات المسيّرة (حتى 5).<br><b>التحضير للطائرات المسيّرة:</b> إبلاغ المتدربين المختارين، وفحص الطائرات والبطاريات وأجهزة التحكم وخطط الطيران، وتأكيد الموقع الميداني في دوما والموافقات، وتثبيت برمجيات الطائرات واختبارها.',
+    prepTip:'يوم عمل دون تدريب بين المسارين.<br><b>إنهاء نظم المعلومات الجغرافية:</b> تصحيح اختبار عبور المستوى المتوسط (العملي وخرائط A3)، والفرص الثانية إن اعتُمدت، والتقرير المرحلي وقائمة المتدربين الموصى بهم لمسار الطائرات المسيّرة (حتى 5).<br><b>التحضير للطائرات المسيّرة:</b> إبلاغ المتدربين المختارين، وفحص الطائرات والبطاريات وأجهزة التحكم وخطط الطيران، وتأكيد الموقع الميداني في مدينة عدرا الصناعية والموافقات، وتثبيت برمجيات الطائرات واختبارها.',
     drRepTip:'التقرير المرحلي لمسار الطائرات المسيّرة (خلال يوم عمل واحد من اليوم 10)',
     reportTip:'التقرير الختامي إلى مشرف التدريب (خلال 5 أيام عمل من اليوم 10)، يليه دعم فني عن بعد لمدة شهرين',
     selTip:'اختبار الانتقاء (وهو الاختبار القبلي): 15–20 مرشحاً؛ تعتمد الإدارة 10 متدربين',
-    legend:[['teal','نظم المعلومات الجغرافية – القاعة التدريبية'],['slateT','الطائرات المسيّرة – القاعة التدريبية'],['slate','الطائرات المسيّرة – الميدان'],['red','الانتقاء والاستلام'],['prep','اليوم الانتقالي – إنهاء نظم المعلومات والتحضير للطائرات'],['wkd','عطلة نهاية الأسبوع (الجمعة والسبت)'],['hol','عطلتان رسميتان – 8 و25 كانون الأول 2026']],
+    legend:[['teal','نظم المعلومات الجغرافية – القاعة التدريبية'],['slateT','الطائرات المسيّرة – القاعة التدريبية'],['slate','الطائرات المسيّرة – الميدان (مدينة عدرا الصناعية)'],['red','الانتقاء والاستلام'],['prep','اليوم الانتقالي (اختياري) – إنهاء نظم المعلومات والتحضير للطائرات'],['wkd','عطلة نهاية الأسبوع (الجمعة والسبت)'],['hol','عطلتان رسميتان – 8 و25 كانون الأول 2026'],['nt','لا تدريب – الخميس 10 والأحد 13 كانون الأول 2026']],
     weekend:'عطلة نهاية الأسبوع', weekendTip:'عطلة نهاية الأسبوع – لا تدريب', beforeTip:'قبل اليوم الأول – لا تدريب',
     holiday:'عطلة رسمية', holidayTip:'عطلة رسمية – لا تدريب', weekendHolTip:'عطلة رسمية (في عطلة نهاية الأسبوع) – لا تدريب',
+    noTrain:'لا تدريب', noTrainTip:'يوم بلا تدريب',
+    focus:'المحتوى', foc:{d6:'نظري: الطيران والأنظمة والسلامة والمسح التصويري',d7:'فحوص ما قبل الطيران والطيران الحر اليدوي',d8:'إعداد خطط الطيران على DroneTM وتجهيز الطائرات والبطاريات',d9:'تنفيذ خطط الطيران من DroneTM (مهمة المسح الشبكي)',d10:'معالجة الصور (OpenDroneMap) وضبط الجودة وQGIS'},
     wd:d=>['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'][d.getDay()],
     fmt:d=>d.toLocaleDateString('ar-SY-u-nu-latn',{weekday:'short',day:'numeric',month:'short'}),
     fmtS:d=>`${d.getDate()}/${d.getMonth()+1}`,
@@ -230,25 +242,28 @@ const T = {
 
 // Schedule (proposal Section 6.4.2). lane: 0 GIS, 1 drones, 2 acceptance, 3 reports
 const LAST_DAY = 15; // final report: within 5 working days of Day 10
-// Transition day (no training) after GIS Day 5: it takes working day 6, so the drone track keeps Days 6–10
+// Optional transition day (no training) after GIS Day 5: when on, it takes working day 6 and the drone track
+// (still Days 6–10) moves one working day later. Ticked with the "Transition day" box; kept in the link as ?prep=1
 const PREP_W = 6;
-const toW = n => n === 'prep' ? PREP_W : (n >= PREP_W ? n + 1 : n);   // training day number → working-day index
-const fromW = w => w > PREP_W ? w - 1 : w;
+let prepOn = false;
+const toW = n => n === 'prep' ? (prepOn ? PREP_W : null) : (prepOn && n >= PREP_W ? n + 1 : n);   // training day number → working-day index
+const fromW = w => prepOn && w > PREP_W ? w - 1 : w;
 const SCHEDULE = [
   {day:1,lane:0,track:'gis',lvl:'basic',loc:'venue',grp:'all',ld:'1 / 1',gate:'gb'},
   {day:2,lane:0,track:'gis',lvl:'beginner',loc:'venue',grp:'all',ld:'1 / 1',gate:'gbe'},
   {day:3,lane:0,track:'gis',lvl:'inter',loc:'venue',grp:'all',ld:'1 / 3'},
   {day:4,lane:0,track:'gis',lvl:'inter',loc:'venue',grp:'all',ld:'2 / 3'},
   {day:5,lane:0,track:'gis',lvl:'inter',loc:'venueField',grp:'all',ld:'3 / 3',gate:'gi'},
-  {day:6,lane:1,track:'dr',lvl:'basic',loc:'venue',grp:'dr5',ld:'1 / 1',gate:'db'},
-  {day:7,lane:1,track:'dr',lvl:'beginner',loc:'field',grp:'dr5',ld:'1 / 2'},
-  {day:8,lane:1,track:'dr',lvl:'beginner',loc:'field',grp:'dr5',ld:'2 / 2',gate:'dbe'},
-  {day:9,lane:1,track:'dr',lvl:'inter',loc:'field',grp:'dr5',ld:'1 / 2'},
-  {day:10,lane:1,track:'dr',lvl:'inter',loc:'venue',grp:'dr5',ld:'2 / 2',gate:'di'},
+  {day:6,lane:1,track:'dr',lvl:'basic',loc:'venue',grp:'dr5',ld:'1 / 1',gate:'db',foc:'d6'},
+  {day:7,lane:1,track:'dr',lvl:'beginner',loc:'field',grp:'dr5',ld:'1 / 2',foc:'d7'},
+  {day:8,lane:1,track:'dr',lvl:'beginner',loc:'venue',grp:'dr5',ld:'2 / 2',gate:'dbe',foc:'d8'},
+  {day:9,lane:1,track:'dr',lvl:'inter',loc:'field',grp:'dr5',ld:'1 / 2',foc:'d9'},
+  {day:10,lane:1,track:'dr',lvl:'inter',loc:'venue',grp:'dr5',ld:'2 / 2',gate:'di',foc:'d10'},
 ];
-const CLOSING = [
+// the GIS progress report is due within 1 working day of Day 5: on the transition day if there is one, else on Day 6
+const CLOSING = () => [
   {from:9,to:10,lane:2,key:'accept',tip:'acceptTip',fill:C.red,ink:C.white},
-  {from:'prep',to:'prep',lane:3,key:'gisRep',tip:'gisRepTip',fill:C.white,ink:C.teal,outline:C.teal},
+  {from:prepOn ? 'prep' : 6,to:prepOn ? 'prep' : 6,lane:3,key:'gisRep',tip:'gisRepTip',fill:C.white,ink:C.teal,outline:C.teal},
   {from:11,to:11,lane:3,key:'drRep',tip:'drRepTip',fill:C.white,ink:C.slate,outline:C.slate},
   {from:LAST_DAY,to:LAST_DAY,lane:3,key:'report',tip:'reportTip',fill:C.white,ink:C.red,outline:C.red},
 ];
@@ -259,6 +274,9 @@ const params = new URLSearchParams(location.search);
 let lang = (params.get('lang') || '').toLowerCase().startsWith('ar') ? 'ar' : 'en';
 const startEl = document.getElementById('start');
 if (/^\d{4}-\d{2}-\d{2}$/.test(params.get('start') || '')) startEl.value = params.get('start');
+const prepEl = document.getElementById('prep-on');
+prepOn = params.get('prep') === '1';
+prepEl.checked = prepOn;
 
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), tip = document.getElementById('tip');
 let W = 1100, H = 640, hits = [], flashAt = 0;
@@ -269,11 +287,15 @@ const isWeekend = d => d.getDay() === 5 || d.getDay() === 6;
 const HOLIDAYS = ['2026-12-08', '2026-12-25'];
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const isHoliday = d => HOLIDAYS.includes(ymd(d));
-const isOff = d => isWeekend(d) || isHoliday(d);
+// Working days without training (agreed with the Ministry), as YYYY-MM-DD
+const NO_TRAINING = ['2026-12-10', '2026-12-13'];
+const isNoTrain = d => NO_TRAINING.includes(ymd(d));
+const isOff = d => isWeekend(d) || isHoliday(d) || isNoTrain(d);
 function dayDate(n) {
   // Day n counts working days (Sun–Thu); Fri and Sat are the weekend, and public holidays are skipped.
   // n is a training day number (or 'prep' for the transition day); it is converted to a working-day index.
   const w = toW(n);
+  if (w == null) return null;
   const d = new Date(startEl.value + 'T00:00:00');
   if (isNaN(d)) return null;
   while (isOff(d)) d.setDate(d.getDate() + 1);
@@ -351,7 +373,7 @@ function drawPathway(t, top) {
 
   const lv = [
     { k: 'basic', gis: [1, 'venue', 'gb'], dr: [1, 'venue', 'db'] },
-    { k: 'beginner', gis: [1, 'venue', 'gbe'], dr: [2, 'field', 'dbe'] },
+    { k: 'beginner', gis: [1, 'venue', 'gbe'], dr: [2, 'fieldVenue', 'dbe'] },
     { k: 'inter', gis: [3, 'venueField', 'gi'], dr: [2, 'fieldVenue', 'di'] },
   ];
   const x0 = selW + gap;
@@ -389,7 +411,8 @@ function drawPathway(t, top) {
   ctx.lineTo(mx(x0 + boxW / 2), y1 + bh + 15); ctx.stroke(); ctx.setLineDash([]);
   arrow(x0 + boxW / 2, y1 + bh + 14, x0 + boxW / 2, y2 - 3);
   diamond(lastX + boxW / 2, y1 + bh + 15, 6, C.charcoal);
-  // transition day between the tracks
+  // transition day between the tracks (only when it is ticked)
+  if (!prepOn) return y2 + bh;
   ctx.font = '600 11px "Segoe UI", Tahoma, Arial, sans-serif';
   const pw = ctx.measureText(t.prepPath).width + 16, pcx = x0 + boxW + gap + boxW / 2;
   rrect(pcx - pw / 2, y1 + bh + 6, pw, 18, 9, C.prep, '#C99A1E');
@@ -406,10 +429,10 @@ function buildColumns(avail, x0) {
   const cols = [], byDay = {};
   let w = 0;
   for (const d = new Date(gridStart); d <= gridEnd; d.setDate(d.getDate() + 1)) {
-    const we = isWeekend(d), hol = !we && isHoliday(d), work = !we && !hol && d >= d1;
+    const we = isWeekend(d), hol = !we && isHoliday(d), nt = !we && !hol && isNoTrain(d), work = !we && !hol && !nt && d >= d1;
     if (work) w++;
-    const prep = work && w === PREP_W;
-    cols.push({ date: new Date(d), we, hol, prep, n: work && !prep ? fromW(w) : 0 });
+    const prep = prepOn && work && w === PREP_W;
+    cols.push({ date: new Date(d), we, hol, nt, prep, n: work && !prep ? fromW(w) : 0 });
   }
   const weeks = cols.length / 7, weRatio = 0.8;
   const cw = avail / (weeks * (5 + 2 * weRatio));
@@ -459,6 +482,11 @@ function drawTimeline(t, top) {
       hatch(c.x, laneTop, c.w, lanes * laneH, 0, 'rgba(193,39,44,.16)');
       text('✕', cx, yNum, { size: 11, weight: 700, color: C.red, align: 'center' });
       hit(c.x, hTop + 24, c.w, bottom - hTop - 24, `<b>${t.fmt(d)}</b><br>${t.holidayTip}`);
+    } else if (c.nt) {
+      rrect(c.x, hTop + 24, c.w, bottom - hTop - 24, 0, C.nt);
+      hatch(c.x, laneTop, c.w, lanes * laneH, 0, 'rgba(64,78,94,.13)');
+      text('✕', cx, yNum, { size: 11, weight: 700, color: C.slate, align: 'center' });
+      hit(c.x, hTop + 24, c.w, bottom - hTop - 24, `<b>${t.fmt(d)}</b><br>${t.noTrainTip}`);
     } else if (c.prep) {
       rrect(c.x, hTop + 24, c.w, bottom - hTop - 24, 0, '#FBF3DC');
       text('★', cx, yNum, { size: 11, weight: 700, color: C.prepInk, align: 'center' });
@@ -469,7 +497,7 @@ function drawTimeline(t, top) {
     } else {
       text(String(c.n), cx, yNum, { size: 12, weight: 600, align: 'center' });
     }
-    text(t.wd(d), cx, yWd, { size: 9.5, weight: 600, color: c.we || c.hol ? C.red : c.prep ? C.prepInk : C.slate, align: 'center', maxW: c.w - 2 });
+    text(t.wd(d), cx, yWd, { size: 9.5, weight: 600, color: c.we || c.hol ? C.red : c.prep ? C.prepInk : c.nt ? C.muted : C.slate, align: 'center', maxW: c.w - 2 });
     if (a > 0) {
       // highlighted column sweeping across the calendar
       ctx.globalAlpha = a * 0.16; rrect(c.x + 1, laneTop, c.w - 2, lanes * laneH, 0, C.teal); ctx.globalAlpha = 1;
@@ -497,6 +525,13 @@ function drawTimeline(t, top) {
     ctx.fillText(`${t.holiday} · ${t.fmtS(c.date)}`, 0, 0, lanes * laneH - 10);
     ctx.restore();
   });
+  cols.filter(c => c.nt).forEach(c => {
+    ctx.save(); ctx.translate(mx(c.x + c.w / 2), laneTop + (lanes * laneH) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.font = '700 11px "Segoe UI", Tahoma, Arial, sans-serif'; ctx.fillStyle = C.slate;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = rtl() ? 'rtl' : 'ltr';
+    ctx.fillText(`${t.noTrain} · ${t.fmtS(c.date)}`, 0, 0, lanes * laneH - 10);
+    ctx.restore();
+  });
   // selection test (before Day 1)
   const sx = labW + 4, sy = laneTop + 6;
   rrect(sx, sy, preW - 8, laneH - 12, 6, C.red);
@@ -522,6 +557,7 @@ function drawTimeline(t, top) {
     const trackName = e.track === 'gis' ? t.gis : t.dr;
     hit(x, y, w, h,
       `<b>${t.day} ${e.day} · ${t.fmt(c.date)}</b><br>${trackName} – ${short}<br>` +
+      (e.foc ? `${t.focus}: ${t.foc[e.foc]}<br>` : '') +
       `${t.level}: ${e.ld}<br>${t.group}: ${t[e.grp]}<br>${t.loc}: ${t[e.loc]}` +
       (e.gate ? `<br>◆ ${t.gate}: ${t.gates[e.gate]}` : ''));
   });
@@ -541,7 +577,7 @@ function drawTimeline(t, top) {
   }
 
   // closing items; a span that crosses a weekend is split into runs of consecutive working days
-  CLOSING.forEach(c => {
+  CLOSING().forEach(c => {
     const runs = [];
     const keys = c.from === 'prep' ? ['prep'] : Array.from({ length: c.to - c.from + 1 }, (_, k) => c.from + k);
     for (const n of keys) {
@@ -589,7 +625,7 @@ function draw() {
 
 function renderChips(flash) {
   const t = T[lang];
-  document.getElementById('chips').innerHTML = t.chips.map(([cls, label, n], i) => {
+  document.getElementById('chips').innerHTML = t.chips.filter(([, , n]) => n !== 'prep' || prepOn).map(([cls, label, n], i) => {
     const d = dayDate(n);
     return `<span class="chip ${cls} ${flash ? 'flash' : ''}" style="animation-delay:${i * 90}ms">${label}<b>${d ? t.fmt(d) : '–'}</b></span>`;
   }).join('');
@@ -602,6 +638,7 @@ function syncUrl() {
     const u = new URL(location.href);
     u.searchParams.set('lang', lang);
     if (startEl.value) u.searchParams.set('start', startEl.value);
+    u.searchParams.set('prep', prepOn ? '1' : '0');
     history.replaceState(null, '', u);
   } catch (e) { /* some browsers block this on file:// links */ }
 }
@@ -652,6 +689,8 @@ function applyLang() {
   document.getElementById('wk-minus').textContent = t.wkMinus;
   document.getElementById('wk-plus').textContent = t.wkPlus;
   document.getElementById('reset').textContent = t.reset;
+  document.getElementById('t-prep-on').textContent = t.prepOn;
+  document.getElementById('prep-wrap').classList.toggle('on', prepOn);
   document.getElementById('t-note').innerHTML = t.note;
   document.querySelectorAll('.lang-switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   renderChips(false);
@@ -676,6 +715,18 @@ cv.addEventListener('mousemove', ev => {
 cv.addEventListener('mouseleave', () => tip.style.display = 'none');
 document.querySelectorAll('.lang-switch button').forEach(b => b.onclick = () => { if (lang !== b.dataset.lang) { lang = b.dataset.lang; applyLang(); } });
 startEl.addEventListener('change', onDateChange);
+prepEl.addEventListener('change', () => {
+  // the transition day is optional: the plan, chips and link update live
+  prepOn = prepEl.checked;
+  document.getElementById('prep-wrap').classList.toggle('on', prepOn);
+  document.getElementById('hint').classList.add('used');
+  const t = T[lang], d6 = dayDate(6);
+  renderChips(!reduceMotion);
+  showToast(t.toastPrep(prepOn, d6 ? t.fmt(d6) : '–'));
+  syncUrl();
+  if (reduceMotion) return draw();
+  flashAt = performance.now(); requestAnimationFrame(animate);
+});
 document.getElementById('wk-minus').onclick = () => shiftStart(-7);
 document.getElementById('wk-plus').onclick = () => shiftStart(7);
 document.getElementById('reset').onclick = () => { startEl.value = DEFAULT_START; onDateChange(); };
