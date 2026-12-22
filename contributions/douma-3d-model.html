@@ -250,6 +250,35 @@
       margin: .15rem 0;
     }
 
+    /* ── view preset bar ── */
+    .view-presets {
+      position: absolute;
+      bottom: 4.5rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      gap: .5rem;
+    }
+    .view-preset-btn {
+      display: flex;
+      align-items: center;
+      gap: .4rem;
+      background: rgba(14,12,11,.75);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 20px;
+      color: rgba(255,255,255,.75);
+      font-size: .75rem;
+      font-weight: 600;
+      padding: .45rem .95rem;
+      cursor: pointer;
+      transition: background .15s, color .15s, border-color .15s;
+      white-space: nowrap;
+    }
+    .view-preset-btn:hover { background: rgba(0,122,61,.8); color: #fff; border-color: #007a3d; }
+
     /* ── nav tutorial ── */
     .nav-tutorial {
       position: fixed;
@@ -808,6 +837,8 @@
     id="model"
     alt="3D model of Douma, Syria — drone survey December 2025"
     camera-controls
+    orbit-sensitivity="1.6"
+    min-camera-orbit="auto 2deg auto"
     min-field-of-view="2deg"
     max-field-of-view="90deg"
     rotation-per-second="8deg"
@@ -824,6 +855,10 @@
     <button class="ctrl-btn" id="btn-reset" title="Reset camera">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
       <span class="ctrl-label">Reset</span>
+    </button>
+    <button class="ctrl-btn" id="btn-spin" title="Auto-rotate">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 2v6h6"/><path d="M2.66 15.57a10 10 0 1 0 .57-8.38"/></svg>
+      <span class="ctrl-label">Spin</span>
     </button>
 
     <div class="ctrl-divider"></div>
@@ -851,6 +886,18 @@
       <span class="ctrl-label">Full</span>
     </button>
 
+  </div>
+
+  <!-- View presets -->
+  <div class="view-presets">
+    <button class="view-preset-btn" id="btn-view-top" title="Bird's-eye, straight-down view">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+      Top-down
+    </button>
+    <button class="view-preset-btn" id="btn-view-horizon" title="Eye-level, side-on view">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="12" x2="22" y2="12"/><path d="M7 12V7a2 2 0 0 1 2-2h2M17 12v5a2 2 0 0 1-2 2h-2"/></svg>
+      Horizon
+    </button>
   </div>
 
   <!-- Navigation tutorial -->
@@ -1073,10 +1120,116 @@
     const MAX_FOV  = 90;
 
     document.getElementById('btn-reset').addEventListener('click', () => {
+      cancelMomentum();
       model.cameraOrbit  = 'auto auto auto';
       model.cameraTarget = 'auto auto auto';
       model.fieldOfView  = 'auto';
     });
+
+    // ── auto-rotate (spin) toggle ──
+    const btnSpin = document.getElementById('btn-spin');
+    btnSpin.addEventListener('click', () => {
+      cancelMomentum();
+      const spinning = model.hasAttribute('auto-rotate');
+      if (spinning) {
+        model.removeAttribute('auto-rotate');
+        btnSpin.classList.remove('active');
+      } else {
+        model.setAttribute('auto-rotate', '');
+        btnSpin.classList.add('active');
+      }
+    });
+
+    // ── view presets (keep current horizontal rotation, jump to a useful elevation) ──
+    function setElevationPreset(phiDeg) {
+      cancelMomentum();
+      const current = model.getCameraOrbit();
+      const thetaDeg = current.theta * 180 / Math.PI;
+      model.cameraOrbit = thetaDeg + 'deg ' + phiDeg + 'deg auto';
+    }
+    document.getElementById('btn-view-top').addEventListener('click', () => setElevationPreset(2));
+    document.getElementById('btn-view-horizon').addEventListener('click', () => setElevationPreset(88));
+
+    // ── flick-to-spin momentum ──
+    // model-viewer's own camera-controls has no inertia: it stops dead the instant
+    // you release. We measure the camera's own angular velocity during a drag (not
+    // raw pixels) so momentum always continues in the exact direction the camera
+    // was already moving, then let it coast and decay.
+    let activePointerCount = 0;
+    let isPrimaryDrag = false;
+    let dragSamples = [];
+    let momentumRAF = null;
+
+    function cancelMomentum() {
+      if (momentumRAF) { cancelAnimationFrame(momentumRAF); momentumRAF = null; }
+    }
+
+    const MIN_PHI = 2 * Math.PI / 180;
+    const MAX_PHI = 178 * Math.PI / 180;
+
+    function startMomentum(vTheta, vPhi) {
+      const speed = Math.hypot(vTheta, vPhi); // rad/ms
+      if (speed < 0.00015) return;
+      let lastTime = performance.now();
+      const FRICTION = 0.0030;
+
+      function step(now) {
+        const dt = Math.min(now - lastTime, 48);
+        lastTime = now;
+        const o = model.getCameraOrbit();
+        const theta = o.theta + vTheta * dt;
+        const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, o.phi + vPhi * dt));
+        model.cameraOrbit = theta + 'rad ' + phi + 'rad ' + o.radius + 'm';
+
+        const curSpeed = Math.hypot(vTheta, vPhi);
+        const mag   = Math.max(0, curSpeed - FRICTION * dt);
+        const scale = mag / (curSpeed || 1);
+        vTheta *= scale;
+        vPhi   *= scale;
+
+        momentumRAF = mag > 0.00002 ? requestAnimationFrame(step) : null;
+      }
+      momentumRAF = requestAnimationFrame(step);
+    }
+
+    model.addEventListener('pointerdown', (e) => {
+      cancelMomentum();
+      activePointerCount++;
+      if (activePointerCount > 1) {
+        isPrimaryDrag = false;
+        dragSamples = [];
+        return;
+      }
+      isPrimaryDrag = e.button === 0;
+      if (isPrimaryDrag) {
+        const o = model.getCameraOrbit();
+        dragSamples = [{ theta: o.theta, phi: o.phi, t: performance.now() }];
+      }
+    });
+
+    model.addEventListener('pointermove', () => {
+      if (!isPrimaryDrag) return;
+      const o = model.getCameraOrbit();
+      dragSamples.push({ theta: o.theta, phi: o.phi, t: performance.now() });
+      if (dragSamples.length > 6) dragSamples.shift();
+    });
+
+    function endDrag() {
+      activePointerCount = Math.max(0, activePointerCount - 1);
+      if (!isPrimaryDrag) return;
+      isPrimaryDrag = false;
+      if (dragSamples.length >= 2) {
+        const a = dragSamples[0];
+        const b = dragSamples[dragSamples.length - 1];
+        const dt = b.t - a.t;
+        if (dt > 10 && dt < 250) {
+          startMomentum((b.theta - a.theta) / dt, (b.phi - a.phi) / dt);
+        }
+      }
+      dragSamples = [];
+    }
+    model.addEventListener('pointerup', endDrag);
+    model.addEventListener('pointercancel', endDrag);
 
     document.getElementById('btn-zoomin').addEventListener('click', () => {
       const fov = parseFloat(model.getFieldOfView()) || 45;
