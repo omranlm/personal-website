@@ -934,6 +934,14 @@
       </div>
       <div class="nav-tip">
         <div class="nav-tip-icon">
+          <!-- Open hand / move -->
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+        </div>
+        <div class="nav-tip-action">Two-finger drag</div>
+        <div class="nav-tip-label">Pan (touch)</div>
+      </div>
+      <div class="nav-tip">
+        <div class="nav-tip-icon">
           <!-- Pinch / collapse arrows -->
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
         </div>
@@ -960,7 +968,7 @@
   <!-- Hint -->
   <div class="hint">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-    Drag to rotate (2 fingers to twist-roll on touch) · Scroll/pinch to zoom · Right-drag to pan
+    Drag to rotate · Scroll/pinch to zoom · Right-drag (2 fingers on touch) to pan
   </div>
 
   <script type="module">
@@ -1026,6 +1034,24 @@
       const forward = controls.target.clone().sub(camera.position).normalize();
       camera.up.set(0, 1, 0).applyAxisAngle(forward, THREE.MathUtils.degToRad(rollDeg));
       camera.lookAt(controls.target);
+    }
+
+    // Translates camera + target together by a screen-space delta (same
+    // formula OrbitControls itself uses for right-drag pan), so it stays
+    // consistent with screenSpacePanning and feels identical to the mouse.
+    const _panRight = new THREE.Vector3();
+    const _panUp = new THREE.Vector3();
+    function panByScreenDelta(dx, dy) {
+      const rect = container.getBoundingClientRect();
+      if (!rect.height) return;
+      let targetDistance = camera.position.distanceTo(controls.target);
+      targetDistance *= Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const panX = 2 * dx * targetDistance / rect.height;
+      const panY = 2 * dy * targetDistance / rect.height;
+      _panRight.set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(-panX);
+      _panUp.set(0, 1, 0).applyQuaternion(camera.quaternion).multiplyScalar(panY);
+      camera.position.add(_panRight).add(_panUp);
+      controls.target.add(_panRight).add(_panUp);
     }
 
     function onResize() {
@@ -1324,23 +1350,22 @@
       momentumRAF = requestAnimationFrame(step);
     }
 
-    // ── touch rotate (orbit X/Y) + two-finger twist (roll Z) / pinch (zoom) ──
+    // ── touch: one-finger orbit (X/Y), two-finger pan + pinch-zoom + twist-roll ──
     // A single finger drags to orbit the model around its vertical/horizontal
-    // axes (X/Y), same as a one-button mouse drag. Adding a second finger
-    // keeps orbiting (from the two fingers' midpoint) and additionally
-    // enables pinch-to-zoom and twist-to-roll (rotating the two fingers
-    // around each other, like turning a dial, rolls the model around the
-    // camera's own viewing axis, Z) — all of which can happen in the same
-    // gesture, same as a photo pinch/rotate gesture. We intercept touch
-    // pointer events in the capture phase, before they reach OrbitControls'
-    // own listener on the renderer canvas, and drive the camera ourselves.
-    // Mouse/pen input is untouched here and keeps using OrbitControls'
-    // native one-button-drag rotate.
+    // axes (X/Y), same as a one-button mouse drag. Two fingers instead pan
+    // the view (drag the two fingers' midpoint, like a right-button mouse
+    // drag), pinch to zoom, and twist around each other (like turning a dial)
+    // to roll the model around the camera's own viewing axis (Z) — all of
+    // which can happen in the same gesture, same as a photo pinch/rotate
+    // gesture. We intercept touch pointer events in the capture phase,
+    // before they reach OrbitControls' own listener on the renderer canvas,
+    // and drive the camera ourselves. Mouse/pen input is untouched here and
+    // keeps using OrbitControls' native one-button-drag rotate / right-drag pan.
     const ORBIT_SENSITIVITY = 1.6;
     const touchPoints = new Map();
     let orbitActive = false;      // true while 1 or 2 fingers are driving the camera
-    let twoFingerExtras = false;  // true only with exactly 2 fingers: enables pinch-zoom + twist-roll
     let rollAnglePrev = 0;
+    let prevPanPoint = null;      // last frame's two-finger midpoint, for incremental pan
     let gestureStart = null; // { theta0, phi0, radius0, px0, py0, dist0, roll0 }
 
     function trackedPoint() {
@@ -1368,13 +1393,13 @@
         roll0: rollDeg
       };
       if (touchPoints.size === 2) rollAnglePrev = twoFingerAngleDeg();
+      prevPanPoint = { x: p.x, y: p.y };
       dragSamples = [{ theta: s.theta, phi: s.phi, t: performance.now() }];
     }
 
     function endGesture() {
       if (!orbitActive) return;
       orbitActive = false;
-      twoFingerExtras = false;
       gestureStart = null;
       if (dragSamples.length >= 2) {
         const a = dragSamples[0];
@@ -1393,13 +1418,8 @@
       cancelMomentum();
       hideTutorial();
       touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touchPoints.size === 1) {
+      if (touchPoints.size === 1 || touchPoints.size === 2) {
         orbitActive = true;
-        twoFingerExtras = false;
-        beginGesture();
-      } else if (touchPoints.size === 2) {
-        orbitActive = true;
-        twoFingerExtras = true;
         beginGesture();
       } else {
         endGesture();
@@ -1413,30 +1433,41 @@
       if (!orbitActive || touchPoints.size > 2) return;
 
       const p = trackedPoint();
-      const rect = container.getBoundingClientRect();
 
-      // Orbit (X/Y): counter-rotate the raw screen delta by the roll in
-      // effect at gesture start, so drag direction stays intuitive relative
-      // to what's on screen no matter how much the view has been twisted.
-      const rawDx = p.x - gestureStart.px0;
-      const rawDy = p.y - gestureStart.py0;
-      const rollRad = -gestureStart.roll0 * Math.PI / 180;
-      const dx = rawDx * Math.cos(rollRad) - rawDy * Math.sin(rollRad);
-      const dy = rawDx * Math.sin(rollRad) + rawDy * Math.cos(rollRad);
-      const deltaTheta = (2 * Math.PI * dx / rect.height) * ORBIT_SENSITIVITY;
-      const deltaPhi   = (2 * Math.PI * dy / rect.height) * ORBIT_SENSITIVITY;
+      if (touchPoints.size === 1) {
+        // One finger: orbit (X/Y), anchored to gesture start so direction
+        // stays stable. Counter-rotate the raw screen delta by the roll in
+        // effect at gesture start, so it stays intuitive relative to what's
+        // on screen no matter how much the view has been twisted.
+        const rect = container.getBoundingClientRect();
+        const rawDx = p.x - gestureStart.px0;
+        const rawDy = p.y - gestureStart.py0;
+        const rollRad = -gestureStart.roll0 * Math.PI / 180;
+        const dx = rawDx * Math.cos(rollRad) - rawDy * Math.sin(rollRad);
+        const dy = rawDx * Math.sin(rollRad) + rawDy * Math.cos(rollRad);
+        const deltaTheta = (2 * Math.PI * dx / rect.height) * ORBIT_SENSITIVITY;
+        const deltaPhi   = (2 * Math.PI * dy / rect.height) * ORBIT_SENSITIVITY;
 
-      // Matches OrbitControls' own mouse convention exactly (rotateLeft/rotateUp
-      // subtract the drag delta from theta/phi) so touch and mouse feel identical.
-      const theta = gestureStart.theta0 - deltaTheta;
-      const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 - deltaPhi));
+        // Matches OrbitControls' own mouse convention exactly (rotateLeft/rotateUp
+        // subtract the drag delta from theta/phi) so touch and mouse feel identical.
+        const theta = gestureStart.theta0 - deltaTheta;
+        const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 - deltaPhi));
 
-      let radius = gestureStart.radius0;
+        setCameraFromSpherical(gestureStart.radius0, phi, theta);
 
-      if (touchPoints.size === 2 && twoFingerExtras) {
+        dragSamples.push({ theta, phi, t: performance.now() });
+        if (dragSamples.length > 6) dragSamples.shift();
+      } else {
+        // Two fingers: pan from the midpoint's incremental movement (like a
+        // right-drag mouse pan), plus pinch-to-zoom and twist-to-roll.
+        const panDx = p.x - prevPanPoint.x;
+        const panDy = p.y - prevPanPoint.y;
+        if (panDx || panDy) panByScreenDelta(panDx, panDy);
+        prevPanPoint = { x: p.x, y: p.y };
+
         const dist = twoFingerDist();
         const distRatio = gestureStart.dist0 > 0 ? dist / gestureStart.dist0 : 1;
-        radius = Math.max(controls.minDistance, Math.min(controls.maxDistance, gestureStart.radius0 / (distRatio || 1)));
+        const radius = Math.max(controls.minDistance, Math.min(controls.maxDistance, gestureStart.radius0 / (distRatio || 1)));
 
         // Twist (Z roll): accumulate the small frame-to-frame angle change
         // (not a single gesture-start-to-now difference) so a twist past
@@ -1449,12 +1480,10 @@
         angleStep = ((angleStep + 180) % 360 + 360) % 360 - 180;
         rollDeg -= angleStep;
         rollAnglePrev = angleNow;
+
+        const cur = getCurrentSpherical(); // theta/phi are unaffected by the pan above
+        setCameraFromSpherical(radius, cur.phi, cur.theta);
       }
-
-      setCameraFromSpherical(radius, phi, theta);
-
-      dragSamples.push({ theta, phi, t: performance.now() });
-      if (dragSamples.length > 6) dragSamples.shift();
     }, true);
 
     function endTouch(e) {
@@ -1467,7 +1496,6 @@
         // A finger count changed but at least one finger remains down:
         // re-anchor to whatever's left instead of ending the gesture, so
         // there's no jump and no need to lift and re-press to keep going.
-        twoFingerExtras = touchPoints.size === 2;
         beginGesture();
       }
     }
