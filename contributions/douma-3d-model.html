@@ -945,6 +945,14 @@
         <div class="nav-tip-action">Pinch</div>
         <div class="nav-tip-label">Zoom (touch)</div>
       </div>
+      <div class="nav-tip">
+        <div class="nav-tip-icon">
+          <!-- Twist arrows -->
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.5-7.1"/><polyline points="21 3 21 8 16 8"/></svg>
+        </div>
+        <div class="nav-tip-action">Twist two fingers</div>
+        <div class="nav-tip-label">Roll (touch)</div>
+      </div>
     </div>
     <label class="nav-tutorial-skip">
       <input type="checkbox" id="nav-tutorial-skip-cb">
@@ -957,7 +965,7 @@
   <!-- Hint -->
   <div class="hint">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-    Drag to rotate (2 fingers on touch) · Scroll/pinch to zoom · Right-drag to pan
+    Drag to rotate (2 fingers on touch, twist to roll) · Scroll/pinch to zoom · Right-drag to pan
   </div>
 
   <script>
@@ -1133,6 +1141,8 @@
       model.cameraOrbit  = 'auto auto auto';
       model.cameraTarget = 'auto auto auto';
       model.fieldOfView  = 'auto';
+      rollDeg = 0;
+      model.style.transform = '';
     });
 
     // ── auto-rotate (spin) toggle ──
@@ -1240,15 +1250,34 @@
     model.addEventListener('pointerup', endDrag);
     model.addEventListener('pointercancel', endDrag);
 
-    // ── two-finger touch rotate ──
-    // On touch devices rotation is reserved for a two-finger drag; a single
-    // touch does nothing, so a stray one-finger swipe never spins the model
-    // by accident. We intercept touch pointer events in the capture phase,
-    // before they reach model-viewer's own shadow-DOM canvas listener, and
-    // drive the camera ourselves. Mouse/pen input is untouched here and keeps
-    // using model-viewer's native one-button-drag rotate above.
+    // ── two-finger touch rotate (orbit X/Y) + twist (roll Z) ──
+    // On touch devices rotation is reserved for a two-finger gesture; a
+    // single touch does nothing, so a stray one-finger swipe never spins the
+    // model by accident. Two fingers dragging together orbits the model
+    // around its vertical/horizontal axes (X/Y, same as a mouse drag);
+    // twisting the two fingers around each other (like turning a dial) rolls
+    // the model around the camera's own viewing axis (Z). Both can happen in
+    // the same gesture, same as a photo pinch/rotate gesture. We intercept
+    // touch pointer events in the capture phase, before they reach
+    // model-viewer's own shadow-DOM canvas listener, and drive the camera
+    // ourselves. Mouse/pen input is untouched here and keeps using
+    // model-viewer's native one-button-drag rotate above.
+    //
+    // model-viewer's camera-orbit has no roll component (spherical orbit
+    // coordinates only have theta/phi/radius), so Z-roll is applied as a CSS
+    // rotation of the element itself. For a perspective camera, rolling it
+    // around its own view axis is mathematically identical to rotating the
+    // rendered 2D frame in place, so this is an exact equivalent, not a
+    // visual approximation.
     const touchPoints = new Map();
     let twoFingerActive = false;
+    let rollDeg = 0;
+    let rollAnglePrev = 0;
+
+    function applyRoll() {
+      model.style.transform = 'rotate(' + rollDeg + 'deg)';
+    }
+
     // Snapshot taken once at gesture start; every move computes an absolute
     // orbit from this fixed snapshot plus the total finger movement so far,
     // rather than chaining off the previous frame's reading. model-viewer's
@@ -1256,13 +1285,20 @@
     // we last set, so incrementing frame-to-frame off that reading drifts
     // (confirmed: it made pinch-free two-finger drags quietly shrink the
     // radius). Anchoring every move to the one gesture-start snapshot avoids
-    // that entirely.
-    let gestureStart = null; // { theta0, phi0, radius0, cx0, cy0, dist0 }
+    // that entirely. Roll is tracked separately as a running accumulation
+    // (see endTouchMove below) since it's an angle, not a position.
+    let gestureStart = null; // { theta0, phi0, radius0, cx0, cy0, dist0, roll0 }
 
     function twoFingerCenterDist() {
       const pts = [...touchPoints.values()];
       const [a, b] = pts;
       return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(b.x - a.x, b.y - a.y) };
+    }
+
+    function twoFingerAngleDeg() {
+      const pts = [...touchPoints.values()];
+      const [a, b] = pts;
+      return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
     }
 
     function endTwoFingerGesture() {
@@ -1289,7 +1325,8 @@
         twoFingerActive = true;
         const c = twoFingerCenterDist();
         const o = model.getCameraOrbit();
-        gestureStart = { theta0: o.theta, phi0: o.phi, radius0: o.radius, cx0: c.cx, cy0: c.cy, dist0: c.dist };
+        gestureStart = { theta0: o.theta, phi0: o.phi, radius0: o.radius, cx0: c.cx, cy0: c.cy, dist0: c.dist, roll0: rollDeg };
+        rollAnglePrev = twoFingerAngleDeg();
         dragSamples = [{ theta: o.theta, phi: o.phi, t: performance.now() }];
       } else if (touchPoints.size > 2) {
         endTwoFingerGesture();
@@ -1305,8 +1342,15 @@
       const cur = twoFingerCenterDist();
       const rect = model.getBoundingClientRect();
       const sensitivity = parseFloat(model.getAttribute('orbit-sensitivity')) || 1;
-      const dx = cur.cx - gestureStart.cx0;
-      const dy = cur.cy - gestureStart.cy0;
+
+      // Orbit (X/Y): counter-rotate the raw screen delta by the roll in
+      // effect at gesture start, so drag direction stays intuitive relative
+      // to what's on screen no matter how much the view has been twisted.
+      const rawDx = cur.cx - gestureStart.cx0;
+      const rawDy = cur.cy - gestureStart.cy0;
+      const rollRad = -gestureStart.roll0 * Math.PI / 180;
+      const dx = rawDx * Math.cos(rollRad) - rawDy * Math.sin(rollRad);
+      const dy = rawDx * Math.sin(rollRad) + rawDy * Math.cos(rollRad);
       const deltaTheta = (2 * Math.PI * dx / rect.height) * sensitivity;
       const deltaPhi   = (2 * Math.PI * dy / rect.height) * sensitivity;
 
@@ -1315,6 +1359,16 @@
       const distRatio = gestureStart.dist0 > 0 ? cur.dist / gestureStart.dist0 : 1;
       const radius = gestureStart.radius0 / (distRatio || 1);
       model.cameraOrbit = theta + 'rad ' + phi + 'rad ' + radius + 'm';
+
+      // Twist (Z roll): accumulate the small frame-to-frame angle change
+      // (not a single gesture-start-to-now difference) so a twist past
+      // +/-180deg in one continuous gesture doesn't snap/wrap.
+      const angleNow = twoFingerAngleDeg();
+      let angleStep = angleNow - rollAnglePrev;
+      angleStep = ((angleStep + 180) % 360 + 360) % 360 - 180;
+      rollDeg += angleStep;
+      rollAnglePrev = angleNow;
+      applyRoll();
 
       dragSamples.push({ theta, phi, t: performance.now() });
       if (dragSamples.length > 6) dragSamples.shift();
