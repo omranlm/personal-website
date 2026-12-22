@@ -39,7 +39,14 @@
   <meta name="twitter:description" content="Interactive 3D model of Douma, Syria produced from a drone survey in December 2025 at 3 cm resolution." />
   <meta name="twitter:image" content="https://omran.blog/assets/douma-3d-model.png" />
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
-  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.4.0/model-viewer.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
   <script src="https://www.youtube.com/iframe_api"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -197,13 +204,16 @@
     .title-block p  { font-size: .72rem; color: rgba(255,255,255,.5); margin-top: .15rem; }
 
     /* ── model viewer ── */
-    model-viewer {
+    #three-container {
       width: 100%;
       flex: 1;
       touch-action: none;
-      --poster-color: #0e0c0b;
-      --progress-bar-color: transparent;
-      --progress-mask: transparent;
+      position: relative;
+    }
+    #three-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
     }
 
     /* ── controls panel ── */
@@ -834,22 +844,7 @@
   </div>
 
   <!-- 3D viewer -->
-  <model-viewer
-    id="model"
-    alt="3D model of Douma, Syria — drone survey December 2025"
-    camera-controls
-    orbit-sensitivity="1.6"
-    min-camera-orbit="auto 2deg auto"
-    min-field-of-view="2deg"
-    max-field-of-view="90deg"
-    rotation-per-second="8deg"
-    shadow-intensity="1"
-    shadow-softness="0.8"
-    exposure="1.1"
-    environment-image="neutral"
-    interaction-prompt="none"
-    loading="eager"
-  ></model-viewer>
+  <div id="three-container"></div>
 
   <!-- Controls panel -->
   <div class="controls">
@@ -968,8 +963,87 @@
     Drag to rotate (2 fingers on touch, twist to roll) · Scroll/pinch to zoom · Right-drag to pan
   </div>
 
-  <script>
-    const model = document.getElementById('model');
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // ── renderer / scene / camera ──
+    const container = document.getElementById('three-container');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0e0c0b);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x3a2e28, 0.6);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(1, 2, 1);
+    scene.add(dirLight);
+
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 10000);
+    camera.position.set(0, 2, 5);
+
+    // ── mouse controls ──
+    // OrbitControls handles desktop mouse interaction natively (left-drag
+    // rotate, right-drag pan, wheel zoom, built-in damping/inertia). Touch is
+    // handled entirely by our own code further down, which intercepts touch
+    // pointer events before they reach the renderer canvas so it never
+    // conflicts with OrbitControls' own touch handling.
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.rotateSpeed = 1.6;
+    controls.screenSpacePanning = true;
+    controls.autoRotateSpeed = 8 / 6; // ~8deg/sec at 60fps, matches the old rotation-per-second="8deg"
+
+    const MIN_PHI = 2 * Math.PI / 180;
+    const MAX_PHI = 178 * Math.PI / 180;
+    controls.minPolarAngle = MIN_PHI;
+    controls.maxPolarAngle = MAX_PHI;
+
+    let rollDeg = 0;
+
+    function getCurrentSpherical() {
+      const offset = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      return { radius: sph.radius, phi: sph.phi, theta: sph.theta };
+    }
+    function setCameraFromSpherical(radius, phi, theta) {
+      const sph = new THREE.Spherical(radius, phi, theta);
+      const offset = new THREE.Vector3().setFromSpherical(sph);
+      camera.position.copy(controls.target).add(offset);
+      const forward = controls.target.clone().sub(camera.position).normalize();
+      camera.up.set(0, 1, 0).applyAxisAngle(forward, THREE.MathUtils.degToRad(rollDeg));
+      camera.lookAt(controls.target);
+    }
+
+    function onResize() {
+      const w = container.clientWidth, h = container.clientHeight;
+      if (!w || !h) return;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', onResize);
+    new ResizeObserver(onResize).observe(container);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
 
     // ── GLB served from Cloudflare R2 (bypasses HostGator throttling) ──
     const glbSrc = 'https://pub-50bf02b857254ac59554fff252497671.r2.dev/odm_textured_model_geo.glb';
@@ -982,8 +1056,6 @@
         if (bytes) sizeEl.textContent = (bytes / 1048576).toFixed(1) + ' MB';
       })
       .catch(() => {});
-
-    model.src = glbSrc;
 
     // ── loading progress ──
     const loader      = document.getElementById('loader');
@@ -1005,21 +1077,95 @@
         '<br><br><strong style="color:#e6a817;">Note:</strong> iOS devices may struggle to load this ~25 MB file due to memory limits. A computer or laptop is strongly recommended.';
     }
 
-    model.addEventListener('progress', e => {
-      const pct = Math.round(e.detail.totalProgress * 100);
-      pctEl.textContent = pct + '%';
-      fillEl.style.strokeDashoffset = circumference * (1 - e.detail.totalProgress);
-      popupFill.style.strokeDashoffset = popupCircumference * (1 - e.detail.totalProgress);
-      popupPctEl.textContent = pct + '%';
-    });
+    let modelLoaded = false;
+    let defaultTarget = new THREE.Vector3();
+    let defaultRadius = 10, defaultPhi = THREE.MathUtils.degToRad(75), defaultTheta = 0, defaultFov = 45;
 
-    model.addEventListener('error', () => {
-      document.querySelector('.spinner-wrap').style.display = 'none';
-      document.querySelector('.loader-label').style.display = 'none';
-      document.querySelector('.loader-note').style.display  = 'none';
-      document.querySelector('.loader-preview').style.display = 'none';
-      loaderError.classList.add('visible');
-    });
+    function resetCamera() {
+      rollDeg = 0;
+      camera.fov = defaultFov;
+      camera.updateProjectionMatrix();
+      controls.target.copy(defaultTarget);
+      setCameraFromSpherical(defaultRadius, defaultPhi, defaultTheta);
+      // Flush any damping momentum OrbitControls still has in flight (e.g.
+      // from auto-rotate or a mouse drag just before Reset was clicked) —
+      // otherwise a frame or two of leftover inertia nudges the camera
+      // slightly away from the exact reset position right after this call.
+      const wasDamping = controls.enableDamping;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = wasDamping;
+    }
+
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.setDRACOLoader(dracoLoader);
+
+    gltfLoader.load(
+      glbSrc,
+      (gltf) => {
+        // This ODM/photogrammetry export uses a Z-up (geographic/UTM-style)
+        // coordinate system rather than glTF's standard Y-up convention —
+        // confirmed empirically: the bounding box's Z extent is a plausible
+        // building-height range (~49 units) while X and Y are both ~500+
+        // units (clearly the horizontal footprint). Rotate -90deg around X
+        // to remap data-Z (elevation) to three.js's Y (up).
+        gltf.scene.rotation.x = -Math.PI / 2;
+        scene.add(gltf.scene);
+
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z) || 1;
+
+        defaultTarget.copy(center);
+        defaultTheta = 0;
+        defaultPhi = THREE.MathUtils.degToRad(75);
+        defaultFov = 45;
+        defaultRadius = maxDim * 0.85;
+
+        camera.near = Math.max(maxDim / 1000, 0.01);
+        camera.far = maxDim * 50;
+
+        controls.minDistance = maxDim * 0.05;
+        controls.maxDistance = maxDim * 8;
+
+        resetCamera();
+
+        modelLoaded = true;
+        clearInterval(timerInterval);
+        if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
+        loadWarning.classList.add('hidden');
+        popupSpinnerWrap.style.display = 'none';
+        pctEl.textContent = '100%';
+        fillEl.style.strokeDashoffset = 0;
+        setTimeout(() => {
+          loader.classList.add('hidden');
+          setTimeout(() => {
+            loader.style.display = 'none';
+            if (localStorage.getItem(SKIP_KEY) !== '1') showTutorial();
+          }, 500);
+        }, 300);
+      },
+      (xhr) => {
+        if (!xhr.total) return;
+        const frac = xhr.loaded / xhr.total;
+        const pct = Math.round(frac * 100);
+        pctEl.textContent = pct + '%';
+        fillEl.style.strokeDashoffset = circumference * (1 - frac);
+        popupFill.style.strokeDashoffset = popupCircumference * (1 - frac);
+        popupPctEl.textContent = pct + '%';
+      },
+      (err) => {
+        console.error(err);
+        document.querySelector('.spinner-wrap').style.display = 'none';
+        document.querySelector('.loader-label').style.display = 'none';
+        document.querySelector('.loader-note').style.display  = 'none';
+        document.querySelector('.loader-preview').style.display = 'none';
+        loaderError.classList.add('visible');
+      }
+    );
 
     // ── load warning timer (counts up to 4:00) ──
     const loadWarning  = document.getElementById('load-warning');
@@ -1112,24 +1258,11 @@
     btnHelp.addEventListener('click', () => {
       tutorial.classList.contains('visible') ? hideTutorial() : showTutorial();
     });
-    model.addEventListener('camera-change', hideTutorial, { once: true });
-
-    model.addEventListener('load', () => {
-      modelLoaded = true;
-      clearInterval(timerInterval);
-      if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
-      loadWarning.classList.add('hidden');
-      popupSpinnerWrap.style.display = 'none';
-      pctEl.textContent = '100%';
-      fillEl.style.strokeDashoffset = 0;
-      setTimeout(() => {
-        loader.classList.add('hidden');
-        setTimeout(() => {
-          loader.style.display = 'none';
-          if (localStorage.getItem(SKIP_KEY) !== '1') showTutorial();
-        }, 500);
-      }, 300);
-    });
+    function hideTutorialOnce() {
+      hideTutorial();
+      controls.removeEventListener('change', hideTutorialOnce);
+    }
+    controls.addEventListener('change', hideTutorialOnce);
 
     // ── controls ──
     const FOV_STEP = 5;
@@ -1138,53 +1271,33 @@
 
     document.getElementById('btn-reset').addEventListener('click', () => {
       cancelMomentum();
-      model.cameraOrbit  = 'auto auto auto';
-      model.cameraTarget = 'auto auto auto';
-      model.fieldOfView  = 'auto';
-      rollDeg = 0;
-      model.style.transform = '';
+      resetCamera();
     });
 
     // ── auto-rotate (spin) toggle ──
     const btnSpin = document.getElementById('btn-spin');
     btnSpin.addEventListener('click', () => {
       cancelMomentum();
-      const spinning = model.hasAttribute('auto-rotate');
-      if (spinning) {
-        model.removeAttribute('auto-rotate');
-        btnSpin.classList.remove('active');
-      } else {
-        model.setAttribute('auto-rotate', '');
-        btnSpin.classList.add('active');
-      }
+      controls.autoRotate = !controls.autoRotate;
+      btnSpin.classList.toggle('active', controls.autoRotate);
     });
 
     // ── view presets (keep current horizontal rotation, jump to a useful elevation) ──
     function setElevationPreset(phiDeg) {
       cancelMomentum();
-      const current = model.getCameraOrbit();
-      const thetaDeg = current.theta * 180 / Math.PI;
-      model.cameraOrbit = thetaDeg + 'deg ' + phiDeg + 'deg auto';
+      const s = getCurrentSpherical();
+      setCameraFromSpherical(s.radius, THREE.MathUtils.degToRad(phiDeg), s.theta);
     }
     document.getElementById('btn-view-top').addEventListener('click', () => setElevationPreset(2));
     document.getElementById('btn-view-horizon').addEventListener('click', () => setElevationPreset(88));
 
-    // ── flick-to-spin momentum ──
-    // model-viewer's own camera-controls has no inertia: it stops dead the instant
-    // you release. We measure the camera's own angular velocity during a drag (not
-    // raw pixels) so momentum always continues in the exact direction the camera
-    // was already moving, then let it coast and decay.
-    let activePointerCount = 0;
-    let isPrimaryDrag = false;
+    // ── flick-to-spin momentum (touch only — mouse gets inertia from OrbitControls' own damping) ──
     let dragSamples = [];
     let momentumRAF = null;
 
     function cancelMomentum() {
       if (momentumRAF) { cancelAnimationFrame(momentumRAF); momentumRAF = null; }
     }
-
-    const MIN_PHI = 2 * Math.PI / 180;
-    const MAX_PHI = 178 * Math.PI / 180;
 
     function startMomentum(vTheta, vPhi) {
       const speed = Math.hypot(vTheta, vPhi); // rad/ms
@@ -1195,10 +1308,10 @@
       function step(now) {
         const dt = Math.min(now - lastTime, 48);
         lastTime = now;
-        const o = model.getCameraOrbit();
-        const theta = o.theta + vTheta * dt;
-        const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, o.phi + vPhi * dt));
-        model.cameraOrbit = theta + 'rad ' + phi + 'rad ' + o.radius + 'm';
+        const s = getCurrentSpherical();
+        const theta = s.theta + vTheta * dt;
+        const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, s.phi + vPhi * dt));
+        setCameraFromSpherical(s.radius, phi, theta);
 
         const curSpeed = Math.hypot(vTheta, vPhi);
         const mag   = Math.max(0, curSpeed - FRICTION * dt);
@@ -1211,45 +1324,6 @@
       momentumRAF = requestAnimationFrame(step);
     }
 
-    model.addEventListener('pointerdown', (e) => {
-      cancelMomentum();
-      activePointerCount++;
-      if (activePointerCount > 1) {
-        isPrimaryDrag = false;
-        dragSamples = [];
-        return;
-      }
-      isPrimaryDrag = e.button === 0;
-      if (isPrimaryDrag) {
-        const o = model.getCameraOrbit();
-        dragSamples = [{ theta: o.theta, phi: o.phi, t: performance.now() }];
-      }
-    });
-
-    model.addEventListener('pointermove', () => {
-      if (!isPrimaryDrag) return;
-      const o = model.getCameraOrbit();
-      dragSamples.push({ theta: o.theta, phi: o.phi, t: performance.now() });
-      if (dragSamples.length > 6) dragSamples.shift();
-    });
-
-    function endDrag() {
-      activePointerCount = Math.max(0, activePointerCount - 1);
-      if (!isPrimaryDrag) return;
-      isPrimaryDrag = false;
-      if (dragSamples.length >= 2) {
-        const a = dragSamples[0];
-        const b = dragSamples[dragSamples.length - 1];
-        const dt = b.t - a.t;
-        if (dt > 10 && dt < 250) {
-          startMomentum((b.theta - a.theta) / dt, (b.phi - a.phi) / dt);
-        }
-      }
-      dragSamples = [];
-    }
-    model.addEventListener('pointerup', endDrag);
-    model.addEventListener('pointercancel', endDrag);
-
     // ── two-finger touch rotate (orbit X/Y) + twist (roll Z) ──
     // On touch devices rotation is reserved for a two-finger gesture; a
     // single touch does nothing, so a stray one-finger swipe never spins the
@@ -1259,34 +1333,13 @@
     // the model around the camera's own viewing axis (Z). Both can happen in
     // the same gesture, same as a photo pinch/rotate gesture. We intercept
     // touch pointer events in the capture phase, before they reach
-    // model-viewer's own shadow-DOM canvas listener, and drive the camera
-    // ourselves. Mouse/pen input is untouched here and keeps using
-    // model-viewer's native one-button-drag rotate above.
-    //
-    // model-viewer's camera-orbit has no roll component (spherical orbit
-    // coordinates only have theta/phi/radius), so Z-roll is applied as a CSS
-    // rotation of the element itself. For a perspective camera, rolling it
-    // around its own view axis is mathematically identical to rotating the
-    // rendered 2D frame in place, so this is an exact equivalent, not a
-    // visual approximation.
+    // OrbitControls' own listener on the renderer canvas, and drive the
+    // camera ourselves. Mouse/pen input is untouched here and keeps using
+    // OrbitControls' native one-button-drag rotate.
+    const ORBIT_SENSITIVITY = 1.6;
     const touchPoints = new Map();
     let twoFingerActive = false;
-    let rollDeg = 0;
     let rollAnglePrev = 0;
-
-    function applyRoll() {
-      model.style.transform = 'rotate(' + rollDeg + 'deg)';
-    }
-
-    // Snapshot taken once at gesture start; every move computes an absolute
-    // orbit from this fixed snapshot plus the total finger movement so far,
-    // rather than chaining off the previous frame's reading. model-viewer's
-    // camera-orbit getter reflects the eased/animated position, not the goal
-    // we last set, so incrementing frame-to-frame off that reading drifts
-    // (confirmed: it made pinch-free two-finger drags quietly shrink the
-    // radius). Anchoring every move to the one gesture-start snapshot avoids
-    // that entirely. Roll is tracked separately as a running accumulation
-    // (see endTouchMove below) since it's an angle, not a position.
     let gestureStart = null; // { theta0, phi0, radius0, cx0, cy0, dist0, roll0 }
 
     function twoFingerCenterDist() {
@@ -1294,7 +1347,6 @@
       const [a, b] = pts;
       return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(b.x - a.x, b.y - a.y) };
     }
-
     function twoFingerAngleDeg() {
       const pts = [...touchPoints.values()];
       const [a, b] = pts;
@@ -1316,32 +1368,32 @@
       dragSamples = [];
     }
 
-    model.addEventListener('pointerdown', (e) => {
+    container.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch') return;
       e.stopPropagation();
       cancelMomentum();
+      hideTutorial();
       touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPoints.size === 2) {
         twoFingerActive = true;
         const c = twoFingerCenterDist();
-        const o = model.getCameraOrbit();
-        gestureStart = { theta0: o.theta, phi0: o.phi, radius0: o.radius, cx0: c.cx, cy0: c.cy, dist0: c.dist, roll0: rollDeg };
+        const s = getCurrentSpherical();
+        gestureStart = { theta0: s.theta, phi0: s.phi, radius0: s.radius, cx0: c.cx, cy0: c.cy, dist0: c.dist, roll0: rollDeg };
         rollAnglePrev = twoFingerAngleDeg();
-        dragSamples = [{ theta: o.theta, phi: o.phi, t: performance.now() }];
+        dragSamples = [{ theta: s.theta, phi: s.phi, t: performance.now() }];
       } else if (touchPoints.size > 2) {
         endTwoFingerGesture();
       }
     }, true);
 
-    model.addEventListener('pointermove', (e) => {
+    container.addEventListener('pointermove', (e) => {
       if (e.pointerType !== 'touch' || !touchPoints.has(e.pointerId)) return;
       e.stopPropagation();
       touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (!twoFingerActive || touchPoints.size !== 2) return;
 
       const cur = twoFingerCenterDist();
-      const rect = model.getBoundingClientRect();
-      const sensitivity = parseFloat(model.getAttribute('orbit-sensitivity')) || 1;
+      const rect = container.getBoundingClientRect();
 
       // Orbit (X/Y): counter-rotate the raw screen delta by the roll in
       // effect at gesture start, so drag direction stays intuitive relative
@@ -1351,14 +1403,13 @@
       const rollRad = -gestureStart.roll0 * Math.PI / 180;
       const dx = rawDx * Math.cos(rollRad) - rawDy * Math.sin(rollRad);
       const dy = rawDx * Math.sin(rollRad) + rawDy * Math.cos(rollRad);
-      const deltaTheta = (2 * Math.PI * dx / rect.height) * sensitivity;
-      const deltaPhi   = (2 * Math.PI * dy / rect.height) * sensitivity;
+      const deltaTheta = (2 * Math.PI * dx / rect.height) * ORBIT_SENSITIVITY;
+      const deltaPhi   = (2 * Math.PI * dy / rect.height) * ORBIT_SENSITIVITY;
 
       const theta = gestureStart.theta0 - deltaTheta;
       const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 - deltaPhi));
       const distRatio = gestureStart.dist0 > 0 ? cur.dist / gestureStart.dist0 : 1;
-      const radius = gestureStart.radius0 / (distRatio || 1);
-      model.cameraOrbit = theta + 'rad ' + phi + 'rad ' + radius + 'm';
+      const radius = Math.max(controls.minDistance, Math.min(controls.maxDistance, gestureStart.radius0 / (distRatio || 1)));
 
       // Twist (Z roll): accumulate the small frame-to-frame angle change
       // (not a single gesture-start-to-now difference) so a twist past
@@ -1368,7 +1419,8 @@
       angleStep = ((angleStep + 180) % 360 + 360) % 360 - 180;
       rollDeg += angleStep;
       rollAnglePrev = angleNow;
-      applyRoll();
+
+      setCameraFromSpherical(radius, phi, theta);
 
       dragSamples.push({ theta, phi, t: performance.now() });
       if (dragSamples.length > 6) dragSamples.shift();
@@ -1380,17 +1432,17 @@
       touchPoints.delete(e.pointerId);
       if (touchPoints.size < 2) endTwoFingerGesture();
     }
-    model.addEventListener('pointerup', endTouch, true);
-    model.addEventListener('pointercancel', endTouch, true);
+    container.addEventListener('pointerup', endTouch, true);
+    container.addEventListener('pointercancel', endTouch, true);
 
     document.getElementById('btn-zoomin').addEventListener('click', () => {
-      const fov = parseFloat(model.getFieldOfView()) || 45;
-      model.fieldOfView = Math.max(MIN_FOV, fov - FOV_STEP) + 'deg';
+      camera.fov = Math.max(MIN_FOV, camera.fov - FOV_STEP);
+      camera.updateProjectionMatrix();
     });
 
     document.getElementById('btn-zoomout').addEventListener('click', () => {
-      const fov = parseFloat(model.getFieldOfView()) || 45;
-      model.fieldOfView = Math.min(MAX_FOV, fov + FOV_STEP) + 'deg';
+      camera.fov = Math.min(MAX_FOV, camera.fov + FOV_STEP);
+      camera.updateProjectionMatrix();
     });
 
     const btnFs   = document.getElementById('btn-fullscreen');
@@ -1409,11 +1461,11 @@
       const isFs = !!document.fullscreenElement;
       btnFs.innerHTML = isFs ? fsCollapse : fsExpand;
       btnFs.classList.toggle('active', isFs);
+      onResize();
     });
 
     // ── YouTube IFrame API ──
     let ytPlayer = null;
-    let modelLoaded = false;
     window.onYouTubeIframeAPIReady = function() {
       ytPlayer = new YT.Player('yt-iframe', {
         videoId: 'BGvUulE2iao',
