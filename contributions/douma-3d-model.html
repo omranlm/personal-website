@@ -200,6 +200,7 @@
     model-viewer {
       width: 100%;
       flex: 1;
+      touch-action: none;
       --poster-color: #0e0c0b;
       --progress-bar-color: transparent;
       --progress-mask: transparent;
@@ -910,7 +911,7 @@
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 2v6h6"/><path d="M2.66 15.57a10 10 0 1 0 .57-8.38"/></svg>
         </div>
         <div class="nav-tip-action">Left drag</div>
-        <div class="nav-tip-label">Rotate</div>
+        <div class="nav-tip-label">Rotate (mouse)</div>
       </div>
       <div class="nav-tip">
         <div class="nav-tip-icon">
@@ -930,11 +931,19 @@
       </div>
       <div class="nav-tip">
         <div class="nav-tip-icon">
+          <!-- Circular rotation arrow -->
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 2v6h6"/><path d="M2.66 15.57a10 10 0 1 0 .57-8.38"/></svg>
+        </div>
+        <div class="nav-tip-action">Two-finger drag</div>
+        <div class="nav-tip-label">Rotate (touch)</div>
+      </div>
+      <div class="nav-tip">
+        <div class="nav-tip-icon">
           <!-- Pinch / collapse arrows -->
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
         </div>
-        <div class="nav-tip-action">Two fingers</div>
-        <div class="nav-tip-label">Pinch to zoom</div>
+        <div class="nav-tip-action">Pinch</div>
+        <div class="nav-tip-label">Zoom (touch)</div>
       </div>
     </div>
     <label class="nav-tutorial-skip">
@@ -948,7 +957,7 @@
   <!-- Hint -->
   <div class="hint">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-    Drag to rotate · Scroll to zoom · Right-drag to pan
+    Drag to rotate (2 fingers on touch) · Scroll/pinch to zoom · Right-drag to pan
   </div>
 
   <script>
@@ -1230,6 +1239,95 @@
     }
     model.addEventListener('pointerup', endDrag);
     model.addEventListener('pointercancel', endDrag);
+
+    // ── two-finger touch rotate ──
+    // On touch devices rotation is reserved for a two-finger drag; a single
+    // touch does nothing, so a stray one-finger swipe never spins the model
+    // by accident. We intercept touch pointer events in the capture phase,
+    // before they reach model-viewer's own shadow-DOM canvas listener, and
+    // drive the camera ourselves. Mouse/pen input is untouched here and keeps
+    // using model-viewer's native one-button-drag rotate above.
+    const touchPoints = new Map();
+    let twoFingerActive = false;
+    // Snapshot taken once at gesture start; every move computes an absolute
+    // orbit from this fixed snapshot plus the total finger movement so far,
+    // rather than chaining off the previous frame's reading. model-viewer's
+    // camera-orbit getter reflects the eased/animated position, not the goal
+    // we last set, so incrementing frame-to-frame off that reading drifts
+    // (confirmed: it made pinch-free two-finger drags quietly shrink the
+    // radius). Anchoring every move to the one gesture-start snapshot avoids
+    // that entirely.
+    let gestureStart = null; // { theta0, phi0, radius0, cx0, cy0, dist0 }
+
+    function twoFingerCenterDist() {
+      const pts = [...touchPoints.values()];
+      const [a, b] = pts;
+      return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(b.x - a.x, b.y - a.y) };
+    }
+
+    function endTwoFingerGesture() {
+      if (!twoFingerActive) return;
+      twoFingerActive = false;
+      gestureStart = null;
+      if (dragSamples.length >= 2) {
+        const a = dragSamples[0];
+        const b = dragSamples[dragSamples.length - 1];
+        const dt = b.t - a.t;
+        if (dt > 10 && dt < 250) {
+          startMomentum((b.theta - a.theta) / dt, (b.phi - a.phi) / dt);
+        }
+      }
+      dragSamples = [];
+    }
+
+    model.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      e.stopPropagation();
+      cancelMomentum();
+      touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPoints.size === 2) {
+        twoFingerActive = true;
+        const c = twoFingerCenterDist();
+        const o = model.getCameraOrbit();
+        gestureStart = { theta0: o.theta, phi0: o.phi, radius0: o.radius, cx0: c.cx, cy0: c.cy, dist0: c.dist };
+        dragSamples = [{ theta: o.theta, phi: o.phi, t: performance.now() }];
+      } else if (touchPoints.size > 2) {
+        endTwoFingerGesture();
+      }
+    }, true);
+
+    model.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch' || !touchPoints.has(e.pointerId)) return;
+      e.stopPropagation();
+      touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!twoFingerActive || touchPoints.size !== 2) return;
+
+      const cur = twoFingerCenterDist();
+      const rect = model.getBoundingClientRect();
+      const sensitivity = parseFloat(model.getAttribute('orbit-sensitivity')) || 1;
+      const dx = cur.cx - gestureStart.cx0;
+      const dy = cur.cy - gestureStart.cy0;
+      const deltaTheta = (2 * Math.PI * dx / rect.height) * sensitivity;
+      const deltaPhi   = (2 * Math.PI * dy / rect.height) * sensitivity;
+
+      const theta = gestureStart.theta0 - deltaTheta;
+      const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 - deltaPhi));
+      const distRatio = gestureStart.dist0 > 0 ? cur.dist / gestureStart.dist0 : 1;
+      const radius = gestureStart.radius0 / (distRatio || 1);
+      model.cameraOrbit = theta + 'rad ' + phi + 'rad ' + radius + 'm';
+
+      dragSamples.push({ theta, phi, t: performance.now() });
+      if (dragSamples.length > 6) dragSamples.shift();
+    }, true);
+
+    function endTouch(e) {
+      if (e.pointerType !== 'touch') return;
+      e.stopPropagation();
+      touchPoints.delete(e.pointerId);
+      if (touchPoints.size < 2) endTwoFingerGesture();
+    }
+    model.addEventListener('pointerup', endTouch, true);
+    model.addEventListener('pointercancel', endTouch, true);
 
     document.getElementById('btn-zoomin').addEventListener('click', () => {
       const fov = parseFloat(model.getFieldOfView()) || 45;
