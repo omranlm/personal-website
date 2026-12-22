@@ -1406,8 +1406,8 @@
       const deltaTheta = (2 * Math.PI * dx / rect.height) * ORBIT_SENSITIVITY;
       const deltaPhi   = (2 * Math.PI * dy / rect.height) * ORBIT_SENSITIVITY;
 
-      const theta = gestureStart.theta0 - deltaTheta;
-      const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 - deltaPhi));
+      const theta = gestureStart.theta0 + deltaTheta;
+      const phi   = Math.max(MIN_PHI, Math.min(MAX_PHI, gestureStart.phi0 + deltaPhi));
       const distRatio = gestureStart.dist0 > 0 ? cur.dist / gestureStart.dist0 : 1;
       const radius = Math.max(controls.minDistance, Math.min(controls.maxDistance, gestureStart.radius0 / (distRatio || 1)));
 
